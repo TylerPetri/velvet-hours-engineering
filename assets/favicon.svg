@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+ <title>Velvet Hours Studio</title>
+ <defs>
+  <linearGradient id="night" x2=".42" y2="1">
+   <stop stop-color="#282827"/><stop offset="1" stop-color="#141517"/>
+  </linearGradient>
+  <linearGradient id="gold" x1=".14" x2=".61" y2="1">
+   <stop stop-color="#ffde98"/><stop offset=".45" stop-color="#fff7da"/><stop offset="1" stop-color="#e6ac5e"/>
+  </linearGradient>
+ </defs>
+ <rect width="96" height="96" rx="22" fill="url(#night)"/>
+ <path transform="translate(6.75 20) scale(1.25)" fill="url(#gold)" d="M1 3C17 3 20 23 31 38L27 43C13 36 12 17 1 3ZM14 3C27 3 29 17 36 30L32 36C21 25 23 18 14 3ZM26 3C36 3 37 10 41 21L37 27C32 19 32 12 26 3ZM30 43C45 28 45 4 65 3C50 13 52 36 30 43Z"/>
+</svg>

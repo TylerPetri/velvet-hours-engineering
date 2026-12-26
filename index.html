@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111214">
+<title>Checkout simulator · Velvet Hours Engineering</title>
+<meta name="description" content="Inspect a simulated multi-tenant checkout, reconcile a lost payment reply and follow an outbox event through redelivery. By Tyler Petri.">
+<link rel="canonical" href="https://engineering.velvethours.studio/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Velvet Hours Engineering">
+<meta property="og:title" content="Recover a checkout after a lost payment reply">
+<meta property="og:description" content="Inspect a simulated checkout across Go services. Recover a charge, replay an event and verify the records.">
+<meta property="og:url" content="https://engineering.velvethours.studio/">
+<meta property="og:image" content="https://engineering.velvethours.studio/preview.jpg">
+<meta property="og:image:alt" content="Simulated checkout with one payment and a pending order.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="src/style.css">
+<script defer src="src/model.js"></script>
+<script defer src="src/map.js"></script>
+<script defer src="src/app.js"></script>
+</head>
+<body>
+<header>
+ <div class="wrap head">
+  <a class="brand" href="https://velvethours.studio/" title="Visit Velvet Hours Studio">
+   <svg viewBox="0 0 68 46" fill="currentColor" aria-hidden="true"><path d="M1 3C17 3 20 23 31 38L27 43C13 36 12 17 1 3ZM14 3C27 3 29 17 36 30L32 36C21 25 23 18 14 3ZM26 3C36 3 37 10 41 21L37 27C32 19 32 12 26 3ZM30 43C45 28 45 4 65 3C50 13 52 36 30 43Z"/></svg>
+   Velvet Hours <span>Engineering</span>
+  </a>
+  <nav aria-label="Main"><a href="#simulator">Simulator</a><a href="#services">Architecture</a><a href="#benchmarks">Benchmarks</a></nav>
+  <a class="source" href="https://github.com/TylerPetri/velvet-hours-engineering"><i data-icon="code"></i> Source</a>
+  <button id="help" class="subtle" aria-haspopup="dialog"><i data-icon="help"></i> Guide</button>
+ </div>
+</header>
+<main class="wrap">
+ <section id="simulator">
+  <div class="intro">
+   <div><h1>Checkout simulator</h1><p id="summary"></p></div>
+   <div class="options">
+    <div id="race" hidden><span>First request</span><button data-first="A">A</button><button data-first="B">B</button></div>
+    <button id="fault" class="outline" aria-haspopup="dialog"><i data-icon="fault"></i>Inject fault</button>
+   </div>
+  </div>
+  <div id="scenarios" role="group" aria-label="Scenario"></div>
+  <div class="workspace">
+   <div class="panel primary">
+    <div id="diagram">
+     <div class="bar">
+      <h2>Service map</h2>
+      <div class="legend"><span>Request</span><span>Event</span></div>
+      <button id="expand" title="Expand map" aria-label="Expand map" aria-pressed="false"><i data-icon="expand"></i></button>
+     </div>
+     <div id="graph" role="group" aria-label="Select a component to inspect it">
+      <svg id="lines" aria-hidden="true"></svg>
+      <div id="nodes"></div>
+     </div>
+    </div>
+    <div id="counters" aria-label="Snapshot totals"></div>
+    <div id="player">
+     <div class="controls">
+      <button id="run"></button>
+      <button class="tool" id="prev" title="Step back" aria-label="Step back"><i data-icon="prev"></i></button>
+      <button class="tool" id="step" title="Step forward" aria-label="Step forward"><i data-icon="next"></i></button>
+      <button class="tool" id="reset" title="Reset" aria-label="Reset"><i data-icon="reset"></i></button>
+      <button class="tool" id="speed" title="Change speed"></button>
+      <input id="seek" aria-label="Go to step" type="range" min="0" step="1" value="0">
+      <span id="count"></span>
+     </div>
+     <div id="current" role="status" aria-live="polite">
+      <div class="now"><span id="badge"></span><h3 id="headline"></h3></div>
+      <p id="note"></p>
+     </div>
+    </div>
+   </div>
+   <section class="panel inspection" aria-label="Trace inspector">
+    <div class="tabs" role="group" aria-label="Inspector views">
+     <button data-view="trace">Request trace</button>
+     <button data-view="records">Records</button>
+     <button data-view="checks">Checks</button>
+    </div>
+    <div id="trace"><div id="steps"></div></div>
+    <div id="records" hidden></div>
+    <div id="checks" hidden></div>
+   </section>
+  </div>
+  <div id="hint"><span><i data-icon="mouse"></i> Select a component for details or a trace step to inspect its state.</span><span>Local simulation · Synthetic data</span></div>
+ </section>
+ <section id="services" hidden>
+  <div class="intro"><div><h1>Architecture</h1><p>Twelve Go services support the commerce platform. The simulator follows the checkout path.</p></div>
+   <a href="#simulator" class="outline">Back to simulator</a>
+  </div>
+  <div class="panel decisions">
+   <h2>Design decisions</h2>
+   <details open><summary>Who coordinates checkout?</summary><p>Orders requests a reservation, payment and inventory confirmation in sequence. Each service owns its writes. If a payment reply is lost, the order can remain pending while the payment is resolved. The tradeoff is an intermediate state that needs recovery.</p><a href="#timeout">Simulate a lost reply</a></details>
+   <details><summary>What makes an order confirmation durable?</summary><p>Orders saves its confirmation and outgoing event in one local database transaction. The publisher can retry independently. A lost broker acknowledgment can produce a duplicate, so the consumer must recognize the event ID. The public model represents these records in memory.</p><a href="#outage">Simulate redelivery</a></details>
+   <details><summary>Why include the shop in a lookup?</summary><p>Two shops can use the same reference. In the model a caller must first be allowed to access the shop. The lookup then uses both shop and reference. This keeps the meaning of a retry local to the shop.</p><a href="#tenant">Simulate a scoped read</a></details>
+  </div>
+  <h2 class="subhead">Service directory</h2>
+  <div class="panel" id="directory"></div>
+  <h2 class="subhead">Shared infrastructure</h2>
+  <div class="infra">
+   <article class="panel"><h3>PostgreSQL</h3><p>Service-owned data and local transaction boundaries, including the order outbox.</p></article>
+   <article class="panel"><h3>Redis</h3><p>Short-lived cart state and gateway rate limits. Inventory reservations stay with Inventory.</p></article>
+   <article class="panel"><h3>Redpanda</h3><p>Events travel from publishers to consumers. A given event can arrive more than once.</p></article>
+  </div>
+ </section>
+ <section id="benchmarks" hidden>
+  <div class="intro"><div><h1>Benchmarks</h1><p>Recorded results from controlled backend tests with synthetic data. Playback speed has no effect on these measurements.</p></div>
+   <a href="#simulator" class="outline">Back to simulator</a></div>
+  <div class="evidence">
+   <article class="panel"><h2>HTTP workload</h2>
+    <strong>69,514</strong> requests offered
+    <div class="split"><b></b></div>
+    <div class="pair"><div><b>34,595</b> completed</div><div><b>34,919</b> rate-limited</div></div>
+    <p>The gateway returned HTTP 429 for 50.23% of requests. There were zero transport errors. Totals exclude warm-up.</p>
+   </article>
+   <article class="panel"><h2>Checkout reconciliation</h2>
+    <strong>399</strong> confirmed orders
+    <p>All 399 matched a simulated payment and a confirmed reservation. Nine replays returned the original order IDs.</p>
+    <p>Replays added <b>0</b> orders, <b>0</b> payments and <b>0</b> reservations.</p>
+   </article>
+   <article class="panel catalog">
+    <div class="bar"><h2>Direct catalog reads</h2><div id="clients" role="group" aria-label="Concurrent clients"></div></div>
+    <div id="chart"></div><p id="comparison" aria-live="polite"></p>
+    <p>Direct reads bypassed the gateway. Each result is the median of three trials. Latency percentiles cover completed requests.</p>
+   </article>
+   <article class="panel"><h2>Concurrent inventory retries</h2><strong>48</strong> acknowledgments across <b>6</b> holds
+    <p>Eight requests shared a reservation key in each of six independent fixtures. Each fixture recorded one hold.</p></article>
+   <article class="panel"><h2>Inventory migration</h2><strong>1.215</strong> and <strong>1.510</strong> seconds
+    <p>Two separate rehearsals used restored synthetic data with 50,000 reservations and 5,000 stock rows.</p></article>
+  </div>
+  <details class="panel conditions"><summary>Test conditions and limitations</summary><p>Eight Go services ran with PostgreSQL and a stub payment provider. Three independently initialized environments each ran 13 eight-second load tests after warm-up. The catalog mix was 40% browsing, 40% tenant search and 20% product lookup.</p><p>Inventory concurrency and migration tests ran separately. These short tests do not measure live customer traffic, sustained production capacity or real payment settlement.</p></details>
+ </section>
+</main>
+<footer class="wrap"><a href="https://github.com/TylerPetri">Tyler Petri</a><a href="https://velvethours.studio/">Velvet Hours Studio</a></footer>
+<dialog id="dialog" aria-labelledby="dialog-title">
+ <div class="bar"><h2 id="dialog-title"></h2><button id="close" aria-label="Close"><i data-icon="close"></i></button></div>
+ <div id="content"></div>
+</dialog>
+<noscript>Enable JavaScript to run the local simulator.</noscript>
+</body></html>

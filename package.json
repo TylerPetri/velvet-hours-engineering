@@ -1,0 +1,17 @@
+{
+  "name": "velvet-hours-engineering",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Interactive checkout simulation and Go concurrency examples from Velvet Hours Studio.",
+  "homepage": "https://engineering.velvethours.studio/",
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.cjs",
+    "dev": "npm run build && wrangler dev --config wrangler.jsonc --ip 127.0.0.1 --port 8787 --inspector-port 9229",
+    "check": "npm test && npm run build && wrangler deploy --config wrangler.jsonc --dry-run",
+    "deploy": "npm run check && wrangler deploy --config wrangler.jsonc"
+  },
+  "devDependencies": { "wrangler": "4.176.0" }
+}
