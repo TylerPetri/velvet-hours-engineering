@@ -1,5 +1,5 @@
 import {fileURLToPath} from 'node:url'
-import {mkdir, rm, copyFile} from 'node:fs/promises'
+import {mkdir, rm, copyFile, readFile} from 'node:fs/promises'
 import {resolve, dirname} from 'node:path'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -11,6 +11,12 @@ const files = [
   'assets/sans-license.txt', 'assets/mono-license.txt', 'LICENSE',
   'hosting/preview.jpg', 'hosting/404.html', 'hosting/_headers', 'hosting/robots.txt'
 ]
+// The edge serves by extension, so an HTML body can still return 200 text/css.
+const css = await readFile(resolve(root, 'src/style.css'), 'utf8')
+if (/<(?:!doctype\s+html|html\b|head\b|body\b|script\b)/i.test(css)
+    || ![':root', '.workspace', '#graph', '#nodes'].every(selector => css.includes(selector))) {
+  throw new Error('src/style.css is HTML or lacks required simulator styles. Deployment stopped.')
+}
 await rm(out, {recursive:true, force:true})
 for (const file of files) {
   const dest = resolve(out, file.replace(/^hosting\//, ''))
