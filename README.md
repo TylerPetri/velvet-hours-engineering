@@ -1,68 +1,75 @@
-# Velvet Hours · Commerce backend
+<p align="center">
+<a href="https://velvethours.studio/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="./profile/tyler-petri.jpg">
+    <img src="./profile/tyler-petri.webp" width="100%" alt="Tyler Petri · Backend and platform engineer in Montréal. Explore the Velvet Hours gallery.">
+  </picture>
+</a>
+</p>
 
-I built the multi-tenant commerce platform behind [Velvet Hours Studio](https://velvethours.studio/). Twelve Go services handle storefronts, bookings and checkout, with PostgreSQL, Redis and Redpanda.
+<p align="center">
+  <a href="https://www.linkedin.com/in/tylerpetri93/">LinkedIn</a> &nbsp; · &nbsp;
+  <a href="mailto:tyler.petri.contact@gmail.com">Email</a> &nbsp; · &nbsp;
+  <a href="https://github.com/TylerPetri/velvet-hours-engineering">Engineering</a> &nbsp; · &nbsp;
+  <a href="https://velvethours.studio/">3D gallery</a>
+</p>
 
-**What happens when a payment succeeds but the reply never arrives?** Orders still sees a pending checkout. The simulator looks up the charge by its original reference before confirming the sale.
+I’m **Tyler Petri**. I build distributed systems in Go. I’m especially interested in what happens when a connection drops halfway through a checkout or a file transfer.
 
-**[Recover the checkout](https://engineering.velvethours.studio/#recover)** · [Explore all scenarios](https://engineering.velvethours.studio/) · [Go examples](#go-examples) · [Design decisions](docs/decisions.md) · [Benchmarks](#benchmark-results)
+Open to **backend and platform engineering** roles in Montréal or remotely in Canada.
 
-<picture>
-  <source media="(max-width: 620px) and (prefers-reduced-motion: reduce)" srcset="docs/phone.png">
-  <source media="(max-width: 620px)" srcset="docs/phone.webp">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/timeout.png">
-  <img src="docs/timeout.webp" width="100%" alt="Simulated checkout 1042. The payment response is lost at step 5. A lookup finds the original charge, and the checkout ends with one charge, one confirmed order and one receipt.">
-</picture>
+## Can you finish checkout without charging twice?
 
-This repository contains an independent model, runnable Go examples and selected results from controlled backend tests. The production implementation and customer data stay private.
+A customer paid for the last item. The payment provider’s reply never reached the order service, so order `1042` is still pending.
 
-## Run the simulator
+**[Try the simulator](https://engineering.velvethours.studio/#recover)** · [Go examples](https://github.com/TylerPetri/velvet-hours-engineering#go-examples) · [Benchmarks](https://engineering.velvethours.studio/#benchmarks)
 
-[Open the simulator](https://engineering.velvethours.studio/) or download the repository and open `index.html` locally. Both versions run entirely in the browser. No account or API keys required.
+<p>
+<a href="https://engineering.velvethours.studio/#recover">
+  <picture>
+    <source media="(max-width: 620px)" srcset="https://raw.githubusercontent.com/TylerPetri/velvet-hours-engineering/main/docs/phone.png">
+    <img src="https://raw.githubusercontent.com/TylerPetri/velvet-hours-engineering/main/docs/timeout.png" width="100%" alt="Open the checkout simulator at step 5. One item is on hold, the customer has been charged once and the order is still pending.">
+  </picture>
+</a>
+</p>
 
-1. Select **Payment timeout** and press **Play trace**. At step 5, open **Records**. The payment is `paid` while the order is `pending`.
-2. Press **Check payment**. Step 6 finds the existing charge. Step 7 commits the inventory sale.
-3. Select step 8 in **Request trace**, then reopen **Records**. Orders confirms the order and inserts one outbox row in the same local transaction.
+I built this simulation of the Velvet Hours checkout. Open **Records** to see where the services disagree. You can also [race two shoppers for the last item](https://engineering.velvethours.studio/#race) or [restart a stalled publisher](https://engineering.velvethours.studio/#outage).
 
-Use **Inject fault** during a normal checkout to branch into a failure. The trace pauses when a recovery decision is due.
+<details>
+<summary><strong>How I designed recovery and tested retries</strong></summary>
 
-| Scenario | What to inspect |
-| --- | --- |
-| Normal checkout | The inventory sale and the order confirmation commit separately. |
-| Payment timeout | The charge count stays at one through recovery. |
-| Last item | Switch which shopper arrives first. Only the winner reaches payment. |
-| Publisher outage | Two stream offsets carry the same event ID. One receipt is issued. |
-| Tenant isolation | Two shops use reference 1042. Each can read only its own order. |
+A timeout alone can’t tell Orders whether the charge went through. I use the original shop and order reference to look up the payment before retrying. The tradeoff is that the last item stays on hold while the payment is uncertain.
 
-The [model](src/model.js) computes each snapshot in memory. **Checks** shows six conditions evaluated at each step. The [tests](tests/model.test.cjs) also compare the counters with the underlying records. The playback clock is unrelated to service latency.
+Once the inventory service confirms the sale, Orders saves the confirmation and an outbox event in one database transaction. If the publisher sends the event twice, the consumer recognizes the event ID and skips the second receipt.
 
-## Go examples
+In separate controlled tests with a simulated payment provider, **399 confirmed orders** matched 399 payments and 399 reservations. Replaying nine checkouts created **zero additional orders, charges or reservations**.
 
-- [Inventory reservation](examples/ledger.go) · [Tests](examples/ledger_test.go) — 64 callers compete for one unit. Replaying one accepted key returns the original hold, even after sellout. Reusing that key with a different quantity fails.
-- [Transactional outbox](examples/outbox.go) · [Tests](examples/outbox_test.go) — The broker accepts a message but the publisher loses its acknowledgment. Republishing the same shop-scoped ID creates a single receipt across both deliveries.
+| Measurement | Result | Conditions |
+| --- | ---: | --- |
+| Catalog throughput | 343 requests/s | Direct reads with 8 concurrent clients |
+| Inventory migration | 1.215 s and 1.510 s | Two rehearsals with 50,000 reservations each |
+| Container memory footprint | ~500 MiB | Measured separately in production |
 
-Both examples use the Go standard library and process-local locks. They illustrate concurrency and retry behavior. The examples lose their state on restart and cannot guarantee external email delivery.
+[Design decisions](https://github.com/TylerPetri/velvet-hours-engineering/blob/main/docs/decisions.md) · [Test conditions and limitations](https://github.com/TylerPetri/velvet-hours-engineering/blob/main/docs/measurements.md)
 
-From the repository root, use Node.js 24 and Go 1.22+ with a race-detector compatible toolchain.
+</details>
 
-```sh
-node --test tests/model.test.cjs
-cd examples
-go test -race -count=10 ./...
-go test -run ExampleOrders_Publish -v
-```
+## Velvet Hours Studio
 
-## Benchmark results
+I founded [Velvet Hours Studio](https://velvethours.studio/) to build distinct storefronts on a shared commerce platform. I designed the [backend](https://engineering.velvethours.studio/#services) around **12 Go services** with separate PostgreSQL databases. I use Redis for carts and rate limits, and Redpanda for events.
 
-Three controlled trials ran eight Go services with PostgreSQL and a stub payment provider. **399 confirmed orders matched 399 simulated payments and 399 confirmed reservations.** Nine checkout replays added zero orders, payments or reservations.
+[Bubbling Bliss](https://bubblingbliss.ca/) takes live reflexology bookings on the platform. The other four pieces are demos. Pick a sculpture to step inside the WebGL gallery I built for them.
 
-| Offered HTTP requests | Completed | Rate-limited | Transport errors |
-| ---: | ---: | ---: | ---: |
-| 69,514 | 34,595 | 34,919 | 0 |
+<a href="https://velvethours.studio/gallery/#evening-market/inside" title="Evening Market"><img src="./profile/evening-market.jpg" width="20%" alt="Evening Market · The Golden Hour, a market beneath a brass sun"></a><a href="https://velvethours.studio/gallery/#bubbling-bliss/inside" title="Bubbling Bliss"><img src="./profile/bubbling-bliss.jpg" width="20%" alt="Bubbling Bliss · The Tidal Pearl, a shell at sunrise"></a><a href="https://velvethours.studio/gallery/#hearth/inside" title="Hearth"><img src="./profile/hearth.jpg" width="20%" alt="Hearth · The Clockwork Dahlia, a clock of enamel petals"></a><a href="https://velvethours.studio/gallery/#hypr/inside" title="HYPR"><img src="./profile/hypr.jpg" width="20%" alt="HYPR · The Split Signal, two neon shards"></a><a href="https://velvethours.studio/gallery/#moth-milk/inside" title="Moth Milk"><img src="./profile/moth-milk.jpg" width="20%" alt="Moth Milk · The Paperback Moth, a reading room after dark"></a>
 
-The gateway rate-limited 50.23% of the workload. In a separate direct catalog test, raising concurrency from 8 to 32 clients reduced throughput from 343 to 305 requests per second while p95 latency rose from 62 to 200 ms.
+<p align="center"><a href="https://velvethours.studio/">Walk the bridge</a> &nbsp; · &nbsp; <a href="https://github.com/TylerPetri/velvet-hours-webgl">WebGL source</a></p>
 
-[Read the test conditions and limitations](docs/measurements.md) or open [Benchmarks](https://engineering.velvethours.studio/#benchmarks) to compare runs. These tests used short synthetic workloads.
+## Other work
 
----
+**[Peer-to-peer networking engine](https://github.com/TylerPetri/p2p-networking-project)** · Go  
+I built a networking SDK for peer discovery, encrypted messaging and resumable transfers. I tested recovery by restarting both ends mid-transfer and verifying that the resumed file matched the original byte for byte.
 
-[Cloudflare deployment](docs/cloudflare.md) · [Tyler Petri](https://github.com/TylerPetri) · [WebGL gallery](https://github.com/TylerPetri/velvet-hours-webgl) · [Source-available license](LICENSE) · [Font notices](THIRD_PARTY.md)
+**Agent Company** · Go and SQLite · In development  
+I’m building a runtime for AI agents that checks budgets before work starts, preserves task state across restarts and lets a person review the result before publication.
+
+[Go microservices SDK](https://github.com/TylerPetri/1m-sdk-microservices) &nbsp; · &nbsp; [P2P streaming](https://github.com/TylerPetri/p2p-streaming) &nbsp; · &nbsp; [Moth Milk](https://github.com/TylerPetri/moth-milk)
